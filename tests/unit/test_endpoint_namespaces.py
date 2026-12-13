@@ -37,11 +37,13 @@ class _RecordingExecutor:
     def __init__(self) -> None:
         self.seen: list[tuple[str, str | None]] = []
 
-    def execute(self, *, region: str, path: str, params: dict[str, Any], client: Any) -> dict[str, Any]:
+    def execute(self, *, region: str, path: str, params: dict[str, Any], client: Any, **_: Any) -> dict[str, Any]:
         self.seen.append((path, params.get("namespace")))
         return {}
 
-    async def execute_async(self, *, region: str, path: str, params: dict[str, Any], client: Any) -> dict[str, Any]:
+    async def execute_async(
+        self, *, region: str, path: str, params: dict[str, Any], client: Any, **_: Any
+    ) -> dict[str, Any]:
         self.seen.append((path, params.get("namespace")))
         return {}
 
@@ -49,6 +51,9 @@ class _RecordingExecutor:
 class _FakeClient:
     sync_client = None
     async_client = None
+
+    def resolve(self, region: str, locale: str) -> tuple[str, str]:
+        return region, locale
 
 
 def _dummy(param: inspect.Parameter) -> Any:
@@ -62,6 +67,8 @@ def _dummy(param: inspect.Parameter) -> Any:
 def _endpoint_classes() -> list[type]:
     classes: list[type] = []
     for info in pkgutil.iter_modules(blizzardapi3.api.__path__):
+        if info.name.startswith("_"):
+            continue  # shared plumbing, not an endpoint module
         module = import_module(f"blizzardapi3.api.{info.name}")
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ == module.__name__:
@@ -147,3 +154,39 @@ def test_mythic_keystone_endpoints_are_dynamic():
     }
     assert kinds, "probe found no mythic-keystone endpoints"
     assert set(kinds.values()) == {"dynamic"}, kinds
+
+
+def test_sync_and_async_twins_have_the_same_signature():
+    """The request check above cannot see a parameter that drifted (a default, a type, a name)."""
+    problems: list[str] = []
+
+    for cls in _endpoint_classes():
+        methods = dict(inspect.getmembers(cls, inspect.isfunction))
+        for name, fn in methods.items():
+            twin = methods.get(f"{name}_async")
+            if name.startswith("_") or name.endswith("_async") or twin is None:
+                continue
+            sync_params = list(inspect.signature(fn).parameters.values())
+            async_params = list(inspect.signature(twin).parameters.values())
+            if sync_params != async_params:
+                problems.append(f"{cls.__name__}.{name}: parameters differ from its async twin")
+            if not inspect.iscoroutinefunction(twin):
+                problems.append(f"{cls.__name__}.{name}_async is not a coroutine function")
+
+    assert problems == []
+
+
+def test_every_endpoint_takes_optional_region_and_locale():
+    """Region and locale default to the client's, so no endpoint may require them."""
+    problems: list[str] = []
+
+    for cls in _endpoint_classes():
+        for name, fn in inspect.getmembers(cls, inspect.isfunction):
+            if name.startswith("_"):
+                continue
+            params = inspect.signature(fn).parameters
+            for required in ("region", "locale"):
+                if required not in params or params[required].default is not None:
+                    problems.append(f"{cls.__name__}.{name}: {required} is missing or has no None default")
+
+    assert problems == []

@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 
+from .exceptions import InvalidLocaleError, InvalidRegionError
+
 
 class Region(StrEnum):
     """Blizzard API regions."""
@@ -95,3 +97,45 @@ def get_default_locale(region: Region | str) -> Locale:
         raise ValueError(f"No locales defined for region: {region}")
 
     return locales[0]
+
+
+_LOCALES_BY_LOWER = {locale.value.lower(): locale for locale in Locale}
+
+
+def parse_region(region: Region | str) -> Region:
+    """Return the :class:`Region` for ``region``, ignoring case.
+
+    Raises:
+        InvalidRegionError: If Blizzard has no such region. Catching this here
+            beats the alternative, which is a DNS failure on a made-up host.
+    """
+    if isinstance(region, Region):
+        return region
+    try:
+        return Region(str(region).lower())
+    except ValueError:
+        raise InvalidRegionError(
+            f"Unknown region: {region!r}",
+            field="region",
+            invalid_value=region,
+            valid_regions=[r.value for r in Region],
+        ) from None
+
+
+def parse_locale(locale: Locale | str) -> Locale:
+    """Return the :class:`Locale` for ``locale``, ignoring case and accepting ``-`` for ``_``.
+
+    Raises:
+        InvalidLocaleError: If Blizzard has no such locale.
+    """
+    if isinstance(locale, Locale):
+        return locale
+    found = _LOCALES_BY_LOWER.get(str(locale).replace("-", "_").lower())
+    if found is None:
+        raise InvalidLocaleError(
+            f"Unknown locale: {locale!r}",
+            field="locale",
+            invalid_value=locale,
+            valid_locales=[loc.value for loc in Locale],
+        )
+    return found

@@ -87,3 +87,16 @@ class ForbiddenError(RequestError):
     """
 
     pass
+
+
+@dataclass(slots=True)
+class NetworkError(RequestError):
+    """The request never produced a response.
+
+    Raised for timeouts and connection failures once retries are exhausted. The
+    underlying ``httpx`` exception is available as ``__cause__``.
+    """
+
+    @property
+    def should_retry(self) -> bool:
+        return True

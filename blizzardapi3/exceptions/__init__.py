@@ -2,7 +2,15 @@
 
 from .auth import AuthenticationError, InvalidCredentialsError, TokenError, TokenExpiredError
 from .base import BlizzardAPIError
-from .request import BadRequestError, ForbiddenError, NotFoundError, RateLimitError, RequestError, ServerError
+from .request import (
+    BadRequestError,
+    ForbiddenError,
+    NetworkError,
+    NotFoundError,
+    RateLimitError,
+    RequestError,
+    ServerError,
+)
 from .validation import InvalidLocaleError, InvalidRegionError, MissingParameterError, ValidationError
 
 __all__ = [
@@ -16,6 +24,7 @@ __all__ = [
     # Request
     "RequestError",
     "RateLimitError",
+    "NetworkError",
     "NotFoundError",
     "ServerError",
     "BadRequestError",

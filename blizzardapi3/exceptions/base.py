@@ -22,7 +22,7 @@ class BlizzardAPIError(Exception):
 
     def __str__(self) -> str:
         """Format error message with context."""
-        parts = [f"BlizzardAPIError: {self.message}"]
+        parts = [f"{type(self).__name__}: {self.message}"]
 
         if self.status_code:
             parts.append(f"Status: {self.status_code}")
