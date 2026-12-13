@@ -1,4 +1,4 @@
-# BlizzardAPI v3
+# blizzardapi3
 
 A modern Python wrapper for the Blizzard API with full async support, response caching, automatic retries, and comprehensive error handling.
 
@@ -20,12 +20,13 @@ A modern Python wrapper for the Blizzard API with full async support, response c
 ## Features
 
 - 🚀 **Async/Await Support** - First-class async support with both sync and async methods
-- 🔒 **Type Hints** - Ships `py.typed`; responses are dict-like with full IDE autocomplete
+- 🔒 **Type Hints** - Ships `py.typed`; every endpoint has a typed signature, and responses are plain dicts
 - 📝 **Explicit Endpoints** - Every endpoint is a real method, so autocomplete and go-to-definition just work
 - 🎯 **Better Errors** - Specific exception types with detailed context
-- ⚡ **Response Caching** - On by default; honors `Cache-Control` so repeat calls skip the network
+- ⚡ **Response Caching** - On by default; honors `Cache-Control` so repeat calls skip the network, and revalidates stale data with conditional requests
 - 🔁 **Automatic Retries** - Transient 429/5xx failures retried with `Retry-After` and full-jitter backoff
 - 🧵 **Concurrent Fan-Out** - `api.gather()` runs many async calls with a bounded concurrency cap
+- 📄 **Search Pagination** - `iter_search()` walks every page of a search for you
 - 📊 **Response Headers** - Access HTTP headers for caching, rate limits, and metadata
 - 🎮 **Complete Coverage** - Supports WoW, Diablo 3, Hearthstone, and StarCraft 2
 
@@ -35,10 +36,10 @@ A modern Python wrapper for the Blizzard API with full async support, response c
 pip install blizzardapi3
 ```
 
-> **Version stability:** BlizzardAPI v3 is under active development and is not yet considered stable. Breaking changes may land between minor versions as internal patterns are refined. For production use, pin to an exact version and review the [release notes](https://github.com/lostcol0ny/blizzardapi3/releases) before upgrading:
+> **Version stability:** blizzardapi3 is under active development and is not yet considered stable. Breaking changes may land between minor versions as internal patterns are refined. For production use, pin to an exact version and review the [release notes](https://github.com/lostcol0ny/blizzardapi3/releases) before upgrading:
 >
 > ```bash
-> pip install blizzardapi3==4.1.0
+> pip install blizzardapi3==4.2.0
 > ```
 
 ## Quick Start
@@ -56,7 +57,7 @@ with BlizzardAPI(client_id="your_id", client_secret="your_secret") as api:
         locale="en_US",
         achievement_id=6
     )
-    print(achievement["name"]["en_US"])
+    print(achievement["name"])  # localized by the locale you asked for
 ```
 
 ### Asynchronous Usage
@@ -73,7 +74,7 @@ async def main():
             locale="en_US",
             achievement_id=6
         )
-        print(achievement["name"]["en_US"])
+        print(achievement["name"])
 
 asyncio.run(main())
 ```
@@ -88,7 +89,10 @@ api = BlizzardAPI(
     client_secret="your_secret",
     cache=True,        # response cache (default on)
     cache_ttl=None,    # seconds to cache responses that send no Cache-Control
-    max_retries=2,     # automatic retries on transient 429/5xx failures
+    max_retries=2,     # automatic retries on transient failures
+    region="us",       # default region for calls that do not pass one
+    locale=None,       # default locale; None picks the region's first locale
+    cache_max_bytes=64 * 1024 * 1024,  # upper bound on cached response bodies
 )
 ```
 
@@ -96,7 +100,26 @@ api = BlizzardAPI(
 | --- | --- | --- |
 | `cache` | `True` | Caches responses according to their `Cache-Control` header. Static game data (`max-age=86400`) is served from memory until it expires; profile data, which sends no cache directive, is not cached. Set `cache=False` to disable. |
 | `cache_ttl` | `None` | Caches responses that carry *no* `Cache-Control` (e.g. character profiles) for this many seconds — a deliberate staleness-for-speed trade you opt into. A server `no-store` / `private` is always honored regardless. |
-| `max_retries` | `2` | Bounds automatic retries on transient failures (HTTP 429 and 5xx), honoring `Retry-After` and otherwise backing off with full jitter. Set to `0` to disable and surface the error immediately. |
+| `cache_max_bytes` | 64 MiB | Caps the total size of cached response bodies. Least-recently-used entries are evicted to stay under it, and a single response larger than the cap is not cached. |
+| `max_retries` | `2` | Bounds automatic retries on transient failures: HTTP 429 and 5xx, plus timeouts and connection errors. Honors `Retry-After` and otherwise backs off with full jitter. A `Retry-After` longer than 60 seconds is not waited out; `RateLimitError` is raised with `retry_after` set so you can decide. Set to `0` to disable and surface the error immediately. |
+| `region` | `"us"` | Region used when a call does not pass `region=`. |
+| `locale` | `None` | Locale used when a call does not pass `locale=`. `None` means the first locale of the region (`en_US` for `us`, `en_GB` for `eu`, `ko_KR` for `kr`, ...). |
+
+### Default Region and Locale
+
+`region` and `locale` are optional on every endpoint. Set them once on the client and leave them off the calls:
+
+```python
+with BlizzardAPI(client_id, client_secret, region="eu", locale="de_DE") as api:
+    achievement = api.wow.game_data.get_achievement(achievement_id=6)        # eu, de_DE
+    korean = api.wow.game_data.get_achievement(region="kr", achievement_id=6)  # kr, ko_KR
+```
+
+A call that names a different region without a locale gets that region's first locale. Region and locale strings are checked before any request is sent: an unknown value raises `InvalidRegionError` or `InvalidLocaleError`.
+
+### Conditional Requests
+
+When a cached response has expired but carries an `ETag` or `Last-Modified`, the next call sends `If-None-Match` / `If-Modified-Since`. If the server answers `304 Not Modified`, the stored body is reused and nothing is downloaded again. The same happens for responses that have a validator but no cache lifetime: they are kept only for revalidation and are never returned without asking the server first. This makes polling large, slow-changing resources such as auction house snapshots cheap. Responses marked `no-store` or `private`, and calls made with a user `access_token`, are never stored.
 
 ## Accessing Response Headers
 
@@ -137,7 +160,7 @@ with BlizzardAPI(client_id, client_secret) as api:
 
 ## Using Search Endpoints
 
-BlizzardAPI v3 provides powerful search functionality for various game resources. Search methods accept flexible keyword arguments for filtering and pagination.
+blizzardapi3 provides search functionality for various game resources. Search methods accept flexible keyword arguments for filtering and pagination.
 
 ### Basic Search
 
@@ -173,6 +196,27 @@ with BlizzardAPI(client_id, client_secret) as api:
     print(f"Page {results['page']} of {results['pageCount']}")
     print(f"Results per page: {results['pageSize']}")
 ```
+
+### Reading Every Page
+
+`iter_search` (and `aiter_search` for async) repeats a search with an increasing `_page` until the last page and yields each result. Pages are fetched lazily, one request per page:
+
+```python
+from blizzardapi3 import BlizzardAPI, aiter_search, iter_search
+
+with BlizzardAPI(client_id, client_secret) as api:
+    for hit in iter_search(api.wow.game_data.search_item, orderby="id", **{"name.en_US": "sword"}):
+        print(hit["data"]["id"])
+
+    # Stop after three pages
+    first_pages = list(iter_search(api.wow.game_data.search_decor, max_pages=3))
+
+async with BlizzardAPI(client_id, client_secret) as api:
+    async for hit in aiter_search(api.wow.game_data.search_mount_async):
+        print(hit["data"]["id"])
+```
+
+These helpers cover the World of Warcraft `search_*` endpoints. Hearthstone's card search pages with different field names and is not covered.
 
 ### Advanced Filtering
 
@@ -254,6 +298,21 @@ with BlizzardAPI(client_id, client_secret) as api:
     except RateLimitError as e:
         print(f"Rate limited. Retry after {e.retry_after} seconds")
 ```
+
+Every exception derives from `BlizzardAPIError`, so one `except BlizzardAPIError` catches anything the library raises:
+
+| Exception | Raised when |
+| --- | --- |
+| `BadRequestError`, `ForbiddenError`, `NotFoundError`, `ServerError` | The API answered 400, 403, 404, or 5xx. All are `RequestError`s. |
+| `RateLimitError` | The API answered 429 and retries ran out, or it asked for a wait longer than 60 seconds. `retry_after` holds the wait in seconds when the server gave one. |
+| `NetworkError` | The request never got a response (timeout, connection failure) after all retries. The underlying `httpx` error is the `__cause__`. A `RequestError`. |
+| `TokenExpiredError` | A call made with a user `access_token` was answered 401: the token has expired or been revoked. |
+| `AuthenticationError` | The application token was rejected even after it was refreshed. Base class of the token errors. |
+| `InvalidCredentialsError` | The OAuth service rejected the client ID / client secret. A `TokenError`. |
+| `TokenError` | Fetching an application token failed for another reason, such as an OAuth outage. |
+| `InvalidRegionError`, `InvalidLocaleError` | A `region` or `locale` value is not one Blizzard serves. Raised before any request is sent. |
+
+A few endpoints answer with a JSON array instead of an object. Those return an `ApiListResponse`, a `list` with the same `.headers` and `.status_code` attributes as `ApiResponse`.
 
 ## Comprehensive Examples
 
@@ -524,16 +583,16 @@ with BlizzardAPI(client_id, client_secret) as api:
 git clone https://github.com/lostcol0ny/blizzardapi3.git
 cd blizzardapi3
 
-# Install development dependencies
-uv pip install -e ".[dev]"
+# Install the locked development dependencies into .venv
+uv sync --locked --extra dev
 
 # Run tests
-pytest
+uv run pytest
 
 # Format and lint
-black .
-ruff check .
-pyright
+uv run black .
+uv run ruff check .
+uv run pyright
 ```
 
 ### IDE Autocomplete
@@ -551,6 +610,8 @@ editors and type checkers read the annotations directly from the source.
   shared settings, with connections kept warm between calls.
 - **Response Caching** - Honors `Cache-Control`; cached bodies are stored
   unparsed and decoded per caller, so no two callers share a response object.
+  Bounded by entry count and by total bytes, and stale entries are refreshed
+  with conditional requests.
 - **Request Coalescing** - Concurrent async calls for the same cacheable
   resource share one in-flight request instead of racing.
 - **Token Management** - Concurrent callers needing a token coalesce onto a
