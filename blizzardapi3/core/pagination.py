@@ -10,6 +10,10 @@ increasing ``_page`` until the last page. These helpers do that loop::
     async for hit in aiter_search(api.wow.game_data.search_item_async, orderby="id"):
         ...
 
+These follow the World of Warcraft search endpoints (``search_*`` under
+``api.wow``), which page with ``_page`` and answer with ``results``. Hearthstone's
+card search uses different names (``page``, ``cards``) and is not covered.
+
 Pages are fetched lazily, one request per page, only as the loop reaches them —
 stopping early costs nothing more.
 """
