@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterable
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Self, TypeVar
 
@@ -12,6 +12,7 @@ from ..types import Locale, Region, get_default_locale, parse_locale, parse_regi
 from .auth import TokenManager
 from .batch import gather_limited
 from .executor import REQUEST_TIMEOUT
+from .oauth import AuthorizationRequest, UserToken, build_authorization_url, exchange_code, exchange_code_async
 
 T = TypeVar("T")
 
@@ -84,6 +85,50 @@ class BaseClient:
         else:
             loc = get_default_locale(r)
         return r.value, loc.value
+
+    # ------------------------------------------------------------------
+    # Authorization-code flow (user tokens)
+    # ------------------------------------------------------------------
+
+    def authorization_url(
+        self,
+        redirect_uri: str,
+        scopes: Iterable[str] = ("wow.profile",),
+        *,
+        region: Region | str | None = None,
+        state: str | None = None,
+    ) -> AuthorizationRequest:
+        """The URL a player visits to grant this application access, and its ``state``.
+
+        ``redirect_uri`` must be registered for the client in the Battle.net
+        developer portal. Keep the returned ``state`` and check it against the
+        callback with :func:`~blizzardapi3.parse_callback`.
+        """
+        r, _ = self.resolve(region, None)
+        return build_authorization_url(self.client_id, redirect_uri, scopes, region=r, state=state)
+
+    def exchange_code(self, code: str, redirect_uri: str, *, region: Region | str | None = None) -> UserToken:
+        """Trade the authorization code from the callback for a :class:`UserToken`.
+
+        Pass ``token.access_token`` as ``access_token=`` to the endpoints that
+        need a player's permission.
+
+        Raises:
+            TokenError: The code is wrong, expired, already used, or was issued
+                for a different ``redirect_uri``.
+            InvalidCredentialsError: The client ID / secret were rejected.
+        """
+        r, _ = self.resolve(region, None)
+        return exchange_code(self.sync_client, self.token_manager._basic_auth, code, redirect_uri, region=r)
+
+    async def exchange_code_async(
+        self, code: str, redirect_uri: str, *, region: Region | str | None = None
+    ) -> UserToken:
+        """Async twin of :meth:`exchange_code`."""
+        r, _ = self.resolve(region, None)
+        return await exchange_code_async(
+            self.async_client, self.token_manager._basic_auth, code, redirect_uri, region=r
+        )
 
     @property
     def sync_client(self) -> httpx.Client:

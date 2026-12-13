@@ -5,6 +5,7 @@ __version__ = "4.2.0"
 from .blizzard_api import BlizzardAPI
 from .core.batch import gather_limited
 from .core.cache import ResponseCache
+from .core.oauth import AuthorizationRequest, UserToken, parse_callback
 from .core.pagination import aiter_search, iter_search
 from .core.response import ApiListResponse, ApiResponse
 from .exceptions import (
@@ -37,6 +38,9 @@ __all__ = [
     "gather_limited",
     "iter_search",
     "aiter_search",
+    "AuthorizationRequest",
+    "UserToken",
+    "parse_callback",
     # Types
     "ClassicTrack",
     "Locale",

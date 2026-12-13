@@ -69,50 +69,29 @@ with BlizzardAPI(client_id, client_secret) as api:
 
 ### Step 1: Configure Redirect URI
 
-You can use either:
+The example script uses the standard Battle.net redirect, which needs no
+local server: you copy the redirect URL from the browser's address bar.
 
-**Option A: Use the standard Battle.net redirect (Recommended for simplicity)**
 - Redirect URI: `https://community.developer.battle.net/`
-- No local server needed
-- Manually copy the authorization code from URL
 
-**Option B: Use localhost callback**
-- Redirect URI: `http://localhost:8080/callback`
-- Automated callback handling
-- Requires running local server
-
-Configure in your Battle.net application:
+Configure it in your Battle.net application:
 1. Go to https://develop.battle.net/access/clients
 2. Select your application
-3. Add your chosen redirect URI
+3. Add the redirect URI
 4. Save changes
 
-### Step 2: Get Authorization Code
-
-**Using Option A (Battle.net redirect):**
+### Step 2: Get a Token
 
 ```bash
-# Generate authorization URL
-python get_oauth_url.py
-
-# Visit the URL shown, authorize, then copy the code from the redirect URL
-# Example: https://community.developer.battle.net/?code=USxxxxx
-
-# Exchange the code for a token
-python exchange_code.py YOUR_CODE_HERE
+python examples/oauth_example.py
 ```
 
-**Using Option B (localhost):**
-
-```bash
-python oauth_helper.py
-```
-
-This will:
-1. Open your browser for authorization
-2. Start a local server to receive the callback
-3. Exchange the authorization code for an access token
-4. Save the token to `access_token.txt`
+The script:
+1. Prints an authorization URL for you to visit
+2. Asks you to paste the URL you were redirected to after authorizing
+   (for example `https://community.developer.battle.net/?code=USxxxxx&state=...`)
+3. Checks the `state` value and exchanges the code for an access token
+4. Saves the token to `access_token.txt`
 
 ### Step 3: Use the Token
 
@@ -149,7 +128,7 @@ Before starting, ensure your Battle.net application is configured:
 
 2. **Add Redirect URI**:
    - In your application settings
-   - Add: `http://localhost:8080/callback`
+   - Add: `https://community.developer.battle.net/`
    - Save changes
 
 3. **Note Your Credentials**:
@@ -175,72 +154,62 @@ The authorization code flow has 4 steps:
    (Gets access token)
 ```
 
-### 3. Using the OAuth Helper Script
+### 3. Using the Example Script
 
-The `oauth_helper.py` script automates this flow:
+`examples/oauth_example.py` runs this flow from a terminal:
 
 ```bash
-python oauth_helper.py
+python examples/oauth_example.py
 ```
 
 **What happens:**
 
-1. **Browser Opens**: You're redirected to Battle.net login
-2. **Login/Authorize**: Log in and approve the application
-3. **Redirect**: Battle.net redirects back to localhost
-4. **Token Exchange**: Script exchanges code for token
-5. **Save**: Token saved to `access_token.txt`
+1. **Authorize**: Open the printed URL, log in, and approve the application
+2. **Redirect**: Battle.net redirects to the configured redirect URI
+3. **Paste**: Copy the redirect URL from the address bar into the script
+4. **Token Exchange**: The script exchanges the code for a token
+5. **Save**: The token is saved to `access_token.txt`
 
-**Interactive Prompts:**
+### 4. OAuth in Your Own Application
 
-```
-Select region:
-  1. US (Americas)
-  2. EU (Europe)
-  3. KR (Korea)
-  4. TW (Taiwan)
-
-Enter choice (1-4, default=1): 1
-
-Enter callback port (default=8080): 8080
-
-Press ENTER when ready to continue...
-```
-
-### 4. Manual OAuth Implementation
-
-If you want to implement OAuth yourself:
+blizzardapi3 has the flow built in. You supply the redirect handling; the
+library builds the URL, checks the callback, and exchanges the code:
 
 ```python
-import requests
-from urllib.parse import urlencode
+from blizzardapi3 import BlizzardAPI, parse_callback
 
-# Step 1: Build authorization URL
-auth_params = {
-    'client_id': client_id,
-    'redirect_uri': 'http://localhost:8080/callback',
-    'response_type': 'code',
-    'scope': 'wow.profile',
-}
-auth_url = f"https://us.battle.net/oauth/authorize?{urlencode(auth_params)}"
+REDIRECT_URI = "https://yourdomain.com/oauth/callback"
 
-# Step 2: User visits auth_url and authorizes
-# (You'll receive authorization code via redirect)
+with BlizzardAPI(client_id, client_secret) as api:
+    # Step 1: send the player to request.url and remember request.state
+    # (in their session, for example)
+    request = api.authorization_url(REDIRECT_URI, scopes=["wow.profile"])
 
-# Step 3: Exchange code for token
-token_response = requests.post(
-    'https://us.battle.net/oauth/token',
-    auth=(client_id, client_secret),
-    data={
-        'grant_type': 'authorization_code',
-        'code': authorization_code,
-        'redirect_uri': 'http://localhost:8080/callback',
-    }
-)
+    # Step 2: Battle.net redirects the player back to REDIRECT_URI with
+    # ?code=...&state=... Pass the full callback URL (or its query string).
+    # A state that does not match, or a declined authorization, raises
+    # AuthenticationError.
+    code = parse_callback(callback_url, expected_state=request.state)
 
-token_data = token_response.json()
-access_token = token_data['access_token']
+    # Step 3: exchange the code for a token
+    token = api.exchange_code(code, REDIRECT_URI)
+
+    summary = api.wow.profile.get_account_profile_summary(access_token=token.access_token)
 ```
+
+`exchange_code` returns a `UserToken` with `access_token`, `scopes`,
+`expires_in`, `expires_at`, `is_expired`, and the full response as `raw`. Its
+`repr` leaves the token out, so it is safe to log. `exchange_code_async` is the
+async twin. The library does not store user tokens: where they live is up to
+your application.
+
+Errors:
+
+- `TokenError`: the code is wrong, expired, already used, or was issued for a
+  different redirect URI.
+- `InvalidCredentialsError`: the client ID or secret was rejected.
+- `TokenExpiredError`: raised later, by an endpoint call, when the user token
+  has expired or been revoked. Send the player through the flow again.
 
 ## Using Access Tokens
 
@@ -287,7 +256,7 @@ def get_fresh_token():
     token_file = Path('access_token.txt')
 
     if not token_file.exists():
-        print("No token found. Run: python oauth_helper.py")
+        print("No token found. Run: python examples/oauth_example.py")
         return None
 
     # Check file modification time
@@ -372,7 +341,7 @@ auth_params = {
 
 **Solution**:
 1. Check your Battle.net application settings
-2. Ensure redirect URI is exactly: `http://localhost:8080/callback`
+2. Ensure the redirect URI matches the registered one exactly, including the trailing slash: `https://community.developer.battle.net/`
 3. No trailing slash
 4. Correct port number
 5. Save changes and wait a few minutes
@@ -392,32 +361,12 @@ auth_params = {
 
 **Solution**:
 ```python
-# Get a fresh token
-from oauth_helper import get_user_access_token
-
-token_response = get_user_access_token(client_id, client_secret, region="us")
-access_token = token_response['access_token']
-```
-
-### Issue: Port Already in Use
-
-**Error**: `OSError: [Errno 48] Address already in use`
-
-**Solution**:
-```python
-# Use a different port
-python oauth_helper.py
-# When prompted, enter: 8081
-```
-
-Or find and kill the process using port 8080:
-```bash
-# Windows
-netstat -ano | findstr :8080
-taskkill /PID <pid> /F
-
-# Linux/Mac
-lsof -ti:8080 | xargs kill
+# Endpoint calls raise TokenExpiredError for an expired or revoked user token.
+# Send the player through the authorization flow again:
+request = api.authorization_url(REDIRECT_URI, scopes=["wow.profile"])
+# ... redirect, then:
+token = api.exchange_code(code, REDIRECT_URI)
+access_token = token.access_token
 ```
 
 ### Issue: No Authorization Code Received
@@ -427,7 +376,7 @@ lsof -ti:8080 | xargs kill
 2. ✓ Port not blocked by firewall
 3. ✓ Browser opened the authorization URL
 4. ✓ You clicked "Authorize" on Battle.net
-5. ✓ Redirected back to localhost
+5. ✓ Redirected back to the redirect URI
 6. ✓ Local server was running
 
 ### Issue: HTTPS Required
@@ -499,14 +448,12 @@ Be transparent about data access:
 
 ## Testing OAuth Flow
 
-Test script provided: `test_account_profile.py`
-
 ```bash
 # 1. Get token
-python oauth_helper.py
+python examples/oauth_example.py
 
 # 2. Test endpoint
-python test_account_profile.py
+python examples/account_profile_example.py
 ```
 
 Expected output:
@@ -542,8 +489,8 @@ Account Profile API is working correctly!
 ## Summary
 
 1. **Configure** your Battle.net application with redirect URI
-2. **Run** `oauth_helper.py` to get user access token
+2. **Run** `examples/oauth_example.py` to get a user access token, or use `authorization_url` / `parse_callback` / `exchange_code` in your own application
 3. **Use** the token with OAuth-required endpoints
 4. **Handle** token expiration and errors gracefully
 
-For most use cases, the provided `oauth_helper.py` script is sufficient. For production applications, implement proper token storage, refresh logic, and error handling.
+The example script is enough for trying things out. For production applications, add your own token storage and error handling.
