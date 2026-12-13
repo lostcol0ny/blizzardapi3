@@ -24,7 +24,7 @@ from ..exceptions import (
     TokenExpiredError,
 )
 from .auth import TokenManager
-from .cache import CacheKey, ResponseCache, _make_key
+from .cache import CacheKey, ResponseCache, _make_key, _validators
 from .response import ApiResponse, RawResponse
 
 BASE_URL = "https://{region}.api.blizzard.com"
@@ -33,6 +33,9 @@ REQUEST_TIMEOUT = 30.0
 MAX_RETRIES = 2  # transient-failure retries (429/5xx), on top of the first attempt
 BACKOFF_BASE = 0.5  # seconds; exponential base for retries lacking a Retry-After
 BACKOFF_CAP = 8.0  # seconds; ceiling for computed (non-Retry-After) backoff
+# Headers that describe a response's body. A 304 has no body, so its values for
+# these must not replace the ones stored with the body being reused.
+_BODY_HEADERS = frozenset({"content-length", "content-encoding", "content-type", "transfer-encoding"})
 RETRY_AFTER_CAP = 60.0  # seconds; a longer Retry-After is surfaced as an error, not slept through
 
 
@@ -44,7 +47,7 @@ class _RequestPlan:
     tested without a transport.
     """
 
-    __slots__ = ("cache", "max_retries", "params", "path", "region", "url", "user_token")
+    __slots__ = ("cache", "max_retries", "params", "path", "region", "stale", "url", "user_token")
 
     def __init__(
         self,
@@ -69,11 +72,24 @@ class _RequestPlan:
         # served to a different caller.
         self.cache = cache if user_token is None else None
         self.max_retries = max_retries
+        # An expired response we still hold, to be revalidated rather than
+        # downloaded again. Set by cached() when there is no fresh hit.
+        self.stale: RawResponse | None = None
 
     def cached(self) -> RawResponse | None:
         if self.cache is None:
             return None
-        return self.cache.get(self.region, self.path, self.params)
+        fresh = self.cache.get(self.region, self.path, self.params)
+        if fresh is None:
+            self.stale = self.cache.get_stale(self.region, self.path, self.params)
+        return fresh
+
+    def headers(self, token: str) -> dict[str, str]:
+        """Request headers: the bearer token, plus validators when revalidating."""
+        headers = {"Authorization": f"Bearer {token}"}
+        if self.stale is not None:
+            headers.update(_validators(self.stale.headers))
+        return headers
 
     def cache_key(self) -> CacheKey:
         return _make_key(self.region, self.path, self.params)
@@ -125,7 +141,14 @@ class _RequestPlan:
     def finish(self, response: httpx.Response) -> RawResponse:
         if response.status_code == 401:
             raise self.unauthorized(response)
-        raw = _decode(response, self.url)
+        if response.status_code == 304 and self.stale is not None:
+            # Not modified: the body we already hold is current. Take the
+            # fresh metadata (Date, Cache-Control, ...) from the 304 so the
+            # entry's lifetime restarts from now.
+            fresh = {k: v for k, v in response.headers.items() if k.lower() not in _BODY_HEADERS}
+            raw = RawResponse(self.stale.body, {**self.stale.headers, **fresh}, 200)
+        else:
+            raw = _decode(response, self.url)
         if self.cache is not None:
             self.cache.store(self.region, self.path, self.params, raw)
         return raw
@@ -203,11 +226,11 @@ class RequestExecutor:
     def _attempt(self, plan: _RequestPlan, client: httpx.Client) -> httpx.Response:
         """One request, plus a single re-auth if our own token was rejected."""
         token = plan.user_token or self._tokens.get_token(plan.region, client)
-        response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        response = client.get(plan.url, params=plan.params, headers=plan.headers(token), timeout=REQUEST_TIMEOUT)
         if plan.should_reauth(response):
             self._tokens.invalidate(token)
             token = self._tokens.get_token(plan.region, client)
-            response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+            response = client.get(plan.url, params=plan.params, headers=plan.headers(token), timeout=REQUEST_TIMEOUT)
         return response
 
     async def _coalesced_async(self, plan: _RequestPlan, client: httpx.AsyncClient) -> RawResponse:
@@ -246,16 +269,14 @@ class RequestExecutor:
     async def _attempt_async(self, plan: _RequestPlan, client: httpx.AsyncClient) -> httpx.Response:
         """One request, plus a single re-auth if our own token was rejected."""
         token = plan.user_token or await self._tokens.get_token_async(plan.region, client)
-        response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        response = await client.get(plan.url, params=plan.params, headers=plan.headers(token), timeout=REQUEST_TIMEOUT)
         if plan.should_reauth(response):
             self._tokens.invalidate(token)
             token = await self._tokens.get_token_async(plan.region, client)
-            response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+            response = await client.get(
+                plan.url, params=plan.params, headers=plan.headers(token), timeout=REQUEST_TIMEOUT
+            )
         return response
-
-
-def _auth(token: str) -> dict[str, str]:
-    return {"Authorization": f"Bearer {token}"}
 
 
 def _is_retryable(status: int) -> bool:

@@ -22,7 +22,7 @@ from .api.d3 import D3API
 from .api.hearthstone import HearthstoneAPI
 from .api.sc2 import SC2API
 from .api.wow import WowAPI
-from .core.cache import ResponseCache
+from .core.cache import DEFAULT_MAX_BYTES, ResponseCache
 from .core.client import BaseClient
 from .core.executor import RequestExecutor
 
@@ -43,6 +43,7 @@ class BlizzardAPI(BaseClient):
         cache: bool = True,
         cache_ttl: int | None = None,
         max_retries: int = 2,
+        cache_max_bytes: int = DEFAULT_MAX_BYTES,
     ):
         """Construct the API facade.
 
@@ -56,12 +57,21 @@ class BlizzardAPI(BaseClient):
         staleness-for-speed trade you opt into. An explicit ``no-store`` /
         ``private`` from the server is always honored regardless.
 
+        ``cache_max_bytes`` caps the total size of cached response bodies
+        (default 64 MiB); least-recently-used entries are evicted to stay under
+        it, and a single response larger than the cap is not cached.
+
+        A cached response that has expired, or that has no lifetime at all but
+        carries an ``ETag`` / ``Last-Modified``, is revalidated with a
+        conditional request: a ``304 Not Modified`` reuses the stored body
+        instead of downloading it again.
+
         ``max_retries`` bounds automatic retries on transient failures (HTTP
         429 and 5xx), honoring ``Retry-After`` and otherwise backing off with
         full jitter. Set to ``0`` to disable and surface the error immediately.
         """
         super().__init__(client_id, client_secret, region=region, locale=locale)
-        self.cache = ResponseCache(default_ttl=cache_ttl) if cache else None
+        self.cache = ResponseCache(default_ttl=cache_ttl, max_bytes=cache_max_bytes) if cache else None
         executor = RequestExecutor(self.token_manager, cache=self.cache, max_retries=max_retries)
 
         self.wow = WowAPI(self, executor)
