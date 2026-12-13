@@ -19,6 +19,9 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: lostcol0ny/pr-agent-workflows/.github/workflows/pr_agent.yml@main
+    # Pinned to a commit rather than @main: this job hands the shared workflow
+    # a secret and write permissions, so what runs here should only change
+    # when this line does. Bump the SHA to pick up changes made there.
+    uses: lostcol0ny/pr-agent-workflows/.github/workflows/pr_agent.yml@c35b11d802a7d343f5927f3267af5a029fd90c6c
     secrets:
       OPENAI_KEY: ${{ secrets.OPENAI_KEY }}

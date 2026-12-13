@@ -1,6 +1,6 @@
 # Runs tests + linters on every push and PR against main / release
-# branches. Publishing is handled separately in release.yml, which is
-# triggered only when a v* tag is pushed.
+# branches, and on demand from release.yml (workflow_call) so nothing is
+# published without passing them first.
 
 name: Tests
 
@@ -9,42 +9,37 @@ on:
     branches: ["main", "master", "release/**"]
   pull_request:
     branches: ["main", "master", "release/**"]
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Install uv and Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
+          enable-cache: true
 
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
-
-      - name: Create virtual environment
-        run: uv venv
-
+      # --locked fails the job if uv.lock is out of date with pyproject.toml,
+      # so CI tests exactly the dependency versions that are committed.
       - name: Install dependencies
-        run: |
-          source .venv/bin/activate
-          uv pip install -e ".[dev]"
+        run: uv sync --locked --extra dev
 
       - name: Run tests
-        run: |
-          source .venv/bin/activate
-          pytest
+        run: uv run --no-sync pytest
 
       - name: Run linters
         run: |
-          source .venv/bin/activate
-          black --check .
-          ruff check .
-          pyright
+          uv run --no-sync black --check .
+          uv run --no-sync ruff check .
+          uv run --no-sync pyright
