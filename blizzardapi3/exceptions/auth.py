@@ -38,8 +38,13 @@ class TokenError(AuthenticationError):
 
 
 @dataclass(slots=True)
-class InvalidCredentialsError(AuthenticationError):
-    """Invalid client credentials provided."""
+class InvalidCredentialsError(TokenError):
+    """The OAuth service rejected the client ID / client secret.
+
+    A :class:`TokenError`, so code that already catches token failures keeps
+    working; catch this one specifically to tell bad credentials apart from an
+    OAuth outage.
+    """
 
     pass
 

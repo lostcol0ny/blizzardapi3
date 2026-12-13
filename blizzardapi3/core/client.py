@@ -8,7 +8,7 @@ from typing import Any, Self, TypeVar
 
 import httpx
 
-from ..types import Locale, Region, get_default_locale
+from ..types import Locale, Region, get_default_locale, parse_locale, parse_region
 from .auth import TokenManager
 from .batch import gather_limited
 from .executor import REQUEST_TIMEOUT
@@ -56,16 +56,34 @@ class BaseClient:
     ):
         self.client_id = client_id
         self.client_secret = client_secret
-        self.default_region = Region(region) if isinstance(region, str) else region
-        self.default_locale = (
-            get_default_locale(self.default_region)
-            if locale is None
-            else (Locale(locale) if isinstance(locale, str) else locale)
-        )
+        self.default_region = parse_region(region)
+        self.default_locale = get_default_locale(self.default_region) if locale is None else parse_locale(locale)
 
         self.token_manager = TokenManager(client_id, client_secret)
         self._sync_client: httpx.Client | None = None
         self._async_client: httpx.AsyncClient | None = None
+
+    def resolve(self, region: Region | str | None, locale: Locale | str | None) -> tuple[str, str]:
+        """Validate a call's region and locale, filling gaps from the client defaults.
+
+        An omitted region is the client's default region. An omitted locale is
+        the client's default locale when the call targets the default region,
+        and otherwise the first locale of the region being called — so
+        ``BlizzardAPI(region="us")`` asked for ``region="kr"`` answers in
+        Korean rather than insisting on ``en_US``.
+
+        Raises:
+            InvalidRegionError: If ``region`` is not a Blizzard region.
+            InvalidLocaleError: If ``locale`` is not a Blizzard locale.
+        """
+        r = self.default_region if region is None else parse_region(region)
+        if locale is not None:
+            loc = parse_locale(locale)
+        elif r == self.default_region:
+            loc = self.default_locale
+        else:
+            loc = get_default_locale(r)
+        return r.value, loc.value
 
     @property
     def sync_client(self) -> httpx.Client:

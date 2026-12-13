@@ -50,6 +50,9 @@ class _FakeClient:
     sync_client = None
     async_client = None
 
+    def resolve(self, region: str, locale: str) -> tuple[str, str]:
+        return region, locale
+
 
 def _dummy(param: inspect.Parameter) -> Any:
     if param.name == "region":
@@ -62,6 +65,8 @@ def _dummy(param: inspect.Parameter) -> Any:
 def _endpoint_classes() -> list[type]:
     classes: list[type] = []
     for info in pkgutil.iter_modules(blizzardapi3.api.__path__):
+        if info.name.startswith("_"):
+            continue  # shared plumbing, not an endpoint module
         module = import_module(f"blizzardapi3.api.{info.name}")
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ == module.__name__:

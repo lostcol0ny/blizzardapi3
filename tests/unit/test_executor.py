@@ -17,6 +17,7 @@ from blizzardapi3.exceptions import (
     RateLimitError,
     RequestError,
     ServerError,
+    TokenExpiredError,
 )
 
 # ---------------------------------------------------------------------------
@@ -137,7 +138,7 @@ def test_execute_user_token_is_used_and_not_retried():
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         executor = RequestExecutor(tm)
-        with pytest.raises(RequestError):
+        with pytest.raises(TokenExpiredError):
             executor.execute(
                 region="us",
                 path="/profile/user/wow",

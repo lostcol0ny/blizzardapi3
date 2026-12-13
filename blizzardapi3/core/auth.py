@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from ..exceptions import TokenError
+from ..exceptions import InvalidCredentialsError, TokenError
 
 TOKEN_BUFFER_SECONDS = 300
 TOKEN_TIMEOUT = 10.0
@@ -149,6 +149,14 @@ class TokenManager:
         return lock
 
     def _store(self, region: str, response: httpx.Response, url: str) -> str:
+        if response.status_code in (400, 401):
+            # OAuth answers bad client credentials with 401 invalid_client (or 400).
+            raise InvalidCredentialsError(
+                "Blizzard rejected the client ID / client secret",
+                status_code=response.status_code,
+                request_url=url,
+                response_data=_safe_json(response),
+            )
         if response.status_code != 200:
             raise TokenError(
                 f"Failed to obtain token: {response.status_code}",

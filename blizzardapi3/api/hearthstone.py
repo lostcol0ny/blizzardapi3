@@ -14,9 +14,10 @@ from ..core.client import BaseClient
 from ..core.executor import RequestExecutor
 from ..core.response import ApiResponse
 from ..types import Locale, Region
+from ._base import EndpointGroup
 
 
-class HearthstoneAPI:
+class HearthstoneAPI(EndpointGroup):
     """Hearthstone endpoints (cards, card backs, decks, metadata)."""
 
     def __init__(self, client: BaseClient, executor: RequestExecutor):
@@ -27,17 +28,13 @@ class HearthstoneAPI:
     # Shared helpers — no namespace, just locale
     # ------------------------------------------------------------------
 
-    def _get(self, region: Region | str, locale: Locale | str, path: str, **extra: Any) -> ApiResponse:
-        r = region.value if isinstance(region, Region) else region
-        loc = locale.value if isinstance(locale, Locale) else locale
-        params: dict[str, Any] = {"locale": loc, **extra}
-        return self._executor.execute(region=r, path=path, params=params, client=self._client.sync_client)
+    def _get(self, region: Region | str | None, locale: Locale | str | None, path: str, **extra: Any) -> ApiResponse:
+        return self._request(region, locale, path, None, extra)
 
-    async def _get_async(self, region: Region | str, locale: Locale | str, path: str, **extra: Any) -> ApiResponse:
-        r = region.value if isinstance(region, Region) else region
-        loc = locale.value if isinstance(locale, Locale) else locale
-        params: dict[str, Any] = {"locale": loc, **extra}
-        return await self._executor.execute_async(region=r, path=path, params=params, client=self._client.async_client)
+    async def _get_async(
+        self, region: Region | str | None, locale: Locale | str | None, path: str, **extra: Any
+    ) -> ApiResponse:
+        return await self._request_async(region, locale, path, None, extra)
 
     # ------------------------------------------------------------------
     # Cards
@@ -46,8 +43,8 @@ class HearthstoneAPI:
     def search_cards(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         **filters: Any,
     ) -> ApiResponse:
         """Search for Hearthstone cards.
@@ -62,8 +59,8 @@ class HearthstoneAPI:
     async def search_cards_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         **filters: Any,
     ) -> ApiResponse:
         """Async variant of :py:meth:`search_cards`."""
@@ -72,8 +69,8 @@ class HearthstoneAPI:
     def get_card(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         id_or_slug: str | int,
         **filters: Any,
     ) -> ApiResponse:
@@ -83,8 +80,8 @@ class HearthstoneAPI:
     async def get_card_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         id_or_slug: str | int,
         **filters: Any,
     ) -> ApiResponse:
@@ -98,8 +95,8 @@ class HearthstoneAPI:
     def search_card_backs(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         **filters: Any,
     ) -> ApiResponse:
         """Search for Hearthstone card backs (``cardBackCategory``,
@@ -110,8 +107,8 @@ class HearthstoneAPI:
     async def search_card_backs_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         **filters: Any,
     ) -> ApiResponse:
         """Async variant of :py:meth:`search_card_backs`."""
@@ -120,8 +117,8 @@ class HearthstoneAPI:
     def get_card_back(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         id_or_slug: str | int,
     ) -> ApiResponse:
         """Get a Hearthstone card back by ID or slug."""
@@ -130,8 +127,8 @@ class HearthstoneAPI:
     async def get_card_back_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         id_or_slug: str | int,
     ) -> ApiResponse:
         """Get a Hearthstone card back by ID or slug."""
@@ -144,8 +141,8 @@ class HearthstoneAPI:
     def get_deck(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         deck_code: str,
     ) -> ApiResponse:
         """Get a Hearthstone deck by full deck code (path form)."""
@@ -154,8 +151,8 @@ class HearthstoneAPI:
     async def get_deck_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         deck_code: str,
     ) -> ApiResponse:
         """Get a Hearthstone deck by full deck code (path form)."""
@@ -164,8 +161,8 @@ class HearthstoneAPI:
     def get_deck_by_code(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         code: str,
     ) -> ApiResponse:
         """Get a Hearthstone deck via the ``?code=`` query form.
@@ -178,8 +175,8 @@ class HearthstoneAPI:
     async def get_deck_by_code_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         code: str,
     ) -> ApiResponse:
         """Get a Hearthstone deck via the ``?code=`` query form."""
@@ -189,19 +186,21 @@ class HearthstoneAPI:
     # Metadata
     # ------------------------------------------------------------------
 
-    def get_metadata(self, *, region: Region | str, locale: Locale | str) -> ApiResponse:
+    def get_metadata(self, *, region: Region | str | None = None, locale: Locale | str | None = None) -> ApiResponse:
         """Get Hearthstone metadata (all types)."""
         return self._get(region, locale, "/hearthstone/metadata")
 
-    async def get_metadata_async(self, *, region: Region | str, locale: Locale | str) -> ApiResponse:
+    async def get_metadata_async(
+        self, *, region: Region | str | None = None, locale: Locale | str | None = None
+    ) -> ApiResponse:
         """Get Hearthstone metadata (all types)."""
         return await self._get_async(region, locale, "/hearthstone/metadata")
 
     def get_metadata_type(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         metadata_type: str,
     ) -> ApiResponse:
         """Get Hearthstone metadata by type (``sets``, ``setGroups``,
@@ -211,8 +210,8 @@ class HearthstoneAPI:
     async def get_metadata_type_async(
         self,
         *,
-        region: Region | str,
-        locale: Locale | str,
+        region: Region | str | None = None,
+        locale: Locale | str | None = None,
         metadata_type: str,
     ) -> ApiResponse:
         """Get Hearthstone metadata by type."""

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from ..exceptions import (
+    AuthenticationError,
     BadRequestError,
     ForbiddenError,
     NetworkError,
@@ -20,6 +21,7 @@ from ..exceptions import (
     RateLimitError,
     RequestError,
     ServerError,
+    TokenExpiredError,
 )
 from .auth import TokenManager
 from .cache import CacheKey, ResponseCache, _make_key
@@ -96,10 +98,33 @@ class _RequestPlan:
             return None
         return _backoff(attempt)
 
+    def unauthorized(self, response: httpx.Response) -> AuthenticationError:
+        """The error for a 401 that survived whatever recovery was possible."""
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if self.user_token:
+            # We cannot refresh a token the caller obtained; only they can.
+            return TokenExpiredError(
+                "The user access token was rejected; it has expired or been revoked",
+                status_code=401,
+                request_url=self.url,
+                response_data=body,
+            )
+        return AuthenticationError(
+            "Blizzard rejected the application token, even after refreshing it",
+            status_code=401,
+            request_url=self.url,
+            response_data=body,
+        )
+
     def network_error(self, exc: httpx.TransportError) -> NetworkError:
         return NetworkError(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__, request_url=self.url)
 
     def finish(self, response: httpx.Response) -> RawResponse:
+        if response.status_code == 401:
+            raise self.unauthorized(response)
         raw = _decode(response, self.url)
         if self.cache is not None:
             self.cache.store(self.region, self.path, self.params, raw)
