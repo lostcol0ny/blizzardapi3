@@ -56,10 +56,13 @@ class _RequestPlan:
         params: dict[str, Any],
         cache: ResponseCache | None,
         max_retries: int,
+        user_token: str | None = None,
     ):
-        user_token = params.get("access_token")
         if "access_token" in params:
-            # Copy rather than pop: the caller's dict is theirs, not ours.
+            # Older callers passed the user token as a query parameter. It must
+            # never reach the URL, so lift it out here (an explicit user_token
+            # wins). Copy rather than pop: the caller's dict is theirs, not ours.
+            user_token = user_token or params["access_token"]
             params = {k: v for k, v in params.items() if k != "access_token"}
 
         self.region = region
@@ -175,8 +178,8 @@ class RequestExecutor:
         self._max_retries = max_retries
         self._inflight: dict[CacheKey, asyncio.Task[RawResponse]] = {}
 
-    def _plan(self, region: str, path: str, params: dict[str, Any]) -> _RequestPlan:
-        return _RequestPlan(region, path, params, self._cache, self._max_retries)
+    def _plan(self, region: str, path: str, params: dict[str, Any], access_token: str | None) -> _RequestPlan:
+        return _RequestPlan(region, path, params, self._cache, self._max_retries, access_token)
 
     def execute(
         self,
@@ -185,8 +188,15 @@ class RequestExecutor:
         path: str,
         params: dict[str, Any],
         client: httpx.Client,
+        access_token: str | None = None,
     ) -> ApiResponse:
-        plan = self._plan(region, path, params)
+        """Send a GET and return the parsed response.
+
+        ``access_token`` is a user token from the authorization-code flow. When
+        given it is sent as the bearer token in place of the application token,
+        and the request bypasses the cache.
+        """
+        plan = self._plan(region, path, params, access_token)
         raw = plan.cached()
         if raw is None:
             raw = self._send(plan, client)
@@ -199,8 +209,10 @@ class RequestExecutor:
         path: str,
         params: dict[str, Any],
         client: httpx.AsyncClient,
+        access_token: str | None = None,
     ) -> ApiResponse:
-        plan = self._plan(region, path, params)
+        """Async twin of :meth:`execute`."""
+        plan = self._plan(region, path, params, access_token)
         raw = plan.cached()
         if raw is None:
             raw = await self._coalesced_async(plan, client)

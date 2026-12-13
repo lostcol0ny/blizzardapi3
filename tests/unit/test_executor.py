@@ -278,3 +278,34 @@ class TestRequestPlan:
         plan = _RequestPlan("us", "/x", {}, None, 2)
         assert plan.retry_delay(httpx.Response(200), 0) is None
         assert plan.retry_delay(httpx.Response(404), 0) is None
+
+
+def test_execute_accepts_the_user_token_as_an_argument():
+    tm = _token_manager_with("app-token")
+    calls = _Calls()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.requests.append(request)
+        return httpx.Response(200, json={"ok": True}, headers={"Cache-Control": "public, max-age=60"})
+
+    cache = ResponseCache()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        executor = RequestExecutor(tm, cache=cache)
+        for _ in range(2):
+            executor.execute(
+                region="us",
+                path="/profile/user/wow",
+                params={"locale": "en_US"},
+                client=client,
+                access_token="user-tok",
+            )
+
+    assert [r.headers["authorization"] for r in calls.requests] == ["Bearer user-tok", "Bearer user-tok"]
+    assert all("access_token" not in str(r.url) for r in calls.requests)
+    assert len(cache) == 0, "user-token responses are never cached"
+
+
+def test_explicit_user_token_wins_over_a_legacy_query_parameter():
+    plan = _RequestPlan("us", "/x", {"locale": "en_US", "access_token": "legacy"}, None, 2, "explicit")
+    assert plan.user_token == "explicit"
+    assert plan.params == {"locale": "en_US"}

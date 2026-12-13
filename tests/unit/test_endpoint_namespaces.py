@@ -37,11 +37,13 @@ class _RecordingExecutor:
     def __init__(self) -> None:
         self.seen: list[tuple[str, str | None]] = []
 
-    def execute(self, *, region: str, path: str, params: dict[str, Any], client: Any) -> dict[str, Any]:
+    def execute(self, *, region: str, path: str, params: dict[str, Any], client: Any, **_: Any) -> dict[str, Any]:
         self.seen.append((path, params.get("namespace")))
         return {}
 
-    async def execute_async(self, *, region: str, path: str, params: dict[str, Any], client: Any) -> dict[str, Any]:
+    async def execute_async(
+        self, *, region: str, path: str, params: dict[str, Any], client: Any, **_: Any
+    ) -> dict[str, Any]:
         self.seen.append((path, params.get("namespace")))
         return {}
 

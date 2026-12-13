@@ -28,7 +28,6 @@ class EndpointGroup:
         locale: Locale | str | None,
         namespace: str | None,
         extra: dict[str, Any],
-        access_token: str | None,
     ) -> tuple[str, dict[str, Any]]:
         """Resolve region and locale, then build the query parameters.
 
@@ -41,8 +40,6 @@ class EndpointGroup:
             params["namespace"] = f"{namespace}-{r}"
         params["locale"] = loc
         params.update(extra)
-        if access_token is not None:
-            params["access_token"] = access_token
         return r, params
 
     def _request(
@@ -55,8 +52,10 @@ class EndpointGroup:
         *,
         access_token: str | None = None,
     ) -> ApiResponse:
-        r, params = self._prepare(region, locale, namespace, extra, access_token)
-        return self._executor.execute(region=r, path=path, params=params, client=self._client.sync_client)
+        r, params = self._prepare(region, locale, namespace, extra)
+        return self._executor.execute(
+            region=r, path=path, params=params, client=self._client.sync_client, access_token=access_token
+        )
 
     async def _request_async(
         self,
@@ -68,5 +67,7 @@ class EndpointGroup:
         *,
         access_token: str | None = None,
     ) -> ApiResponse:
-        r, params = self._prepare(region, locale, namespace, extra, access_token)
-        return await self._executor.execute_async(region=r, path=path, params=params, client=self._client.async_client)
+        r, params = self._prepare(region, locale, namespace, extra)
+        return await self._executor.execute_async(
+            region=r, path=path, params=params, client=self._client.async_client, access_token=access_token
+        )
