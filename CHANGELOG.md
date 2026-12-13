@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 5.0.0
 
 ### Breaking changes
 
@@ -32,6 +32,9 @@
   `If-None-Match` / `If-Modified-Since`, and a `304 Not Modified` reuses the
   stored body.
 - `cache_max_bytes` (default 64 MiB) caps the total size of cached responses.
+- Authorization-code helpers for user tokens: `api.authorization_url()`,
+  `parse_callback()`, and `api.exchange_code()` / `exchange_code_async()`,
+  which return a `UserToken`.
 - `NetworkError`, `ApiListResponse`, and `InvalidCredentialsError` for rejected
   client credentials (a `TokenError` subclass).
 - Timeouts and connection failures are retried within `max_retries`.
@@ -47,8 +50,20 @@
 - One `BlizzardAPI` instance can be used across several `asyncio.run()` calls.
 - Error messages name their own exception class.
 - The README quick start indexes a localized name correctly.
+- `sc2.get_player` and `hearthstone.get_metadata_type` are annotated as
+  returning `ApiListResponse`.
+- The OAuth guide no longer points at scripts that are not in the repository.
 
 ### Internal
+
+- `__version__` is read from the package metadata, so `pyproject.toml` is the
+  only place the version is written.
+- The executor takes a user token as an argument instead of finding it in the
+  query parameters.
+- Live smoke tests (`pytest -m live`) and a weekly workflow that runs them when
+  API credentials are configured.
+- Removed `SUMMARY.md` and `DOCUMENTATION_SUMMARY.md`, which described a design
+  that no longer exists.
 
 - Endpoint modules share one `EndpointGroup` base class instead of repeating
   the request helpers.

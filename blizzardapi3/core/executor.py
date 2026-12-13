@@ -258,7 +258,7 @@ class RequestExecutor:
             leader = asyncio.ensure_future(self._send_async(plan, client))
             self._inflight[key] = leader
             leader.add_done_callback(lambda _: self._inflight.pop(key, None))
-        # Shielded: a caller that gets cancelled must not cancel the request
+        # Shielded: a caller that gets canceled must not cancel the request
         # the other callers are waiting on.
         return await asyncio.shield(leader)
 

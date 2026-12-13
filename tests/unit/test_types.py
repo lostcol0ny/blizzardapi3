@@ -50,3 +50,16 @@ def test_invalid_region_raises_error():
     """Test that invalid region raises ValueError."""
     with pytest.raises(ValueError, match="Invalid region"):
         get_default_locale("invalid")
+
+
+def test_version_comes_from_the_package_metadata():
+    import tomllib
+    from pathlib import Path
+
+    import blizzardapi3
+    from blizzardapi3.core.client import USER_AGENT
+
+    assert f"blizzardapi3/{blizzardapi3.__version__} " in USER_AGENT
+    if blizzardapi3.__version__ != "0+unknown":
+        pyproject = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
+        assert blizzardapi3.__version__ == pyproject["project"]["version"]

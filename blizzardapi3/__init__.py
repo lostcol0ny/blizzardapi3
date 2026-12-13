@@ -1,7 +1,6 @@
 """BlizzardAPI — modern Python wrapper for Blizzard's Battle.net API."""
 
-__version__ = "4.2.0"
-
+from ._version import __version__
 from .blizzard_api import BlizzardAPI
 from .core.batch import gather_limited
 from .core.cache import ResponseCache

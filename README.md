@@ -11,6 +11,7 @@ A modern Python wrapper for the Blizzard API with full async support, response c
 - [Accessing Response Headers](#accessing-response-headers)
 - [Using Search Endpoints](#using-search-endpoints)
 - [Error Handling](#error-handling)
+- [User Authorization](#user-authorization)
 - [Comprehensive Examples](#comprehensive-examples)
 - [Supported Games](#supported-games)
 - [Documentation](#documentation)
@@ -26,6 +27,7 @@ A modern Python wrapper for the Blizzard API with full async support, response c
 - ⚡ **Response Caching** - On by default; honors `Cache-Control` so repeat calls skip the network, and revalidates stale data with conditional requests
 - 🔁 **Automatic Retries** - Transient 429/5xx failures retried with `Retry-After` and full-jitter backoff
 - 🧵 **Concurrent Fan-Out** - `api.gather()` runs many async calls with a bounded concurrency cap
+- 🔑 **User Authorization** - Helpers for the OAuth authorization-code flow that user endpoints need
 - 📄 **Search Pagination** - `iter_search()` walks every page of a search for you
 - 📊 **Response Headers** - Access HTTP headers for caching, rate limits, and metadata
 - 🎮 **Complete Coverage** - Supports WoW, Diablo 3, Hearthstone, and StarCraft 2
@@ -39,7 +41,7 @@ pip install blizzardapi3
 > **Version stability:** blizzardapi3 is under active development and is not yet considered stable. Breaking changes may land between minor versions as internal patterns are refined. For production use, pin to an exact version and review the [release notes](https://github.com/lostcol0ny/blizzardapi3/releases) before upgrading:
 >
 > ```bash
-> pip install blizzardapi3==4.2.0
+> pip install blizzardapi3==5.0.0
 > ```
 
 ## Quick Start
@@ -313,6 +315,27 @@ Every exception derives from `BlizzardAPIError`, so one `except BlizzardAPIError
 | `InvalidRegionError`, `InvalidLocaleError` | A `region` or `locale` value is not one Blizzard serves. Raised before any request is sent. |
 
 A few endpoints answer with a JSON array instead of an object. Those return an `ApiListResponse`, a `list` with the same `.headers` and `.status_code` attributes as `ApiResponse`.
+
+## User Authorization
+
+Endpoints that read a player's own account need a user token, which the player grants through the OAuth authorization-code flow:
+
+```python
+from blizzardapi3 import BlizzardAPI, parse_callback
+
+REDIRECT_URI = "https://yourdomain.com/oauth/callback"
+
+with BlizzardAPI(client_id, client_secret) as api:
+    request = api.authorization_url(REDIRECT_URI, scopes=["wow.profile"])
+    # Send the player to request.url and keep request.state.
+    # Battle.net redirects back with ?code=...&state=...
+    code = parse_callback(callback_url, expected_state=request.state)
+    token = api.exchange_code(code, REDIRECT_URI)
+
+    summary = api.wow.profile.get_account_profile_summary(access_token=token.access_token)
+```
+
+See the [OAuth Guide](docs/OAUTH_GUIDE.md) for the full walkthrough.
 
 ## Comprehensive Examples
 
@@ -593,7 +616,12 @@ uv run pytest
 uv run black .
 uv run ruff check .
 uv run pyright
+
+# Smoke tests against the real API (needs BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET)
+uv run pytest -m live -rs
 ```
+
+To release, change `version` in `pyproject.toml` (the only place it is written), run `uv lock`, and push a matching `v*` tag.
 
 ### IDE Autocomplete
 

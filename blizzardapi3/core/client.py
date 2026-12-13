@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Iterable
-from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Self, TypeVar
 
 import httpx
 
+from .._version import __version__
 from ..types import Locale, Region, get_default_locale, parse_locale, parse_region
 from .auth import TokenManager
 from .batch import gather_limited
@@ -16,12 +16,7 @@ from .oauth import AuthorizationRequest, UserToken, build_authorization_url, exc
 
 T = TypeVar("T")
 
-try:
-    _VERSION = version("blizzardapi3")
-except PackageNotFoundError:  # running from a source checkout
-    _VERSION = "unknown"
-
-USER_AGENT = f"blizzardapi3/{_VERSION} (+https://github.com/lostcol0ny/blizzardapi3)"
+USER_AGENT = f"blizzardapi3/{__version__} (+https://github.com/lostcol0ny/blizzardapi3)"
 
 # Every value is spelled out because httpx.Limits does not merge with its own
 # defaults — passing keepalive_expiry alone would silently make max_connections
