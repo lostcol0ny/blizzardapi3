@@ -1,0 +1,62 @@
+# Smoke tests against the real Blizzard API. The unit tests run on a mock
+# transport, so this is the only job that notices when Blizzard changes how it
+# answers.
+#
+# Needs two repository secrets: BLIZZARD_CLIENT_ID and BLIZZARD_CLIENT_SECRET
+# (a client from https://develop.battle.net/access/clients). Optional
+# repository variables BLIZZARD_SMOKE_BATTLETAG and
+# BLIZZARD_SMOKE_SC2_ACCOUNT_ID turn on the checks that need a real player.
+# Without the secrets the job reports that and passes.
+
+name: Live smoke test
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+      BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+      BLIZZARD_SMOKE_BATTLETAG: ${{ vars.BLIZZARD_SMOKE_BATTLETAG }}
+      BLIZZARD_SMOKE_SC2_ACCOUNT_ID: ${{ vars.BLIZZARD_SMOKE_SC2_ACCOUNT_ID }}
+    steps:
+      - name: Check for credentials
+        id: creds
+        run: |
+          if [ -n "$BLIZZARD_CLIENT_ID" ] && [ -n "$BLIZZARD_CLIENT_SECRET" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::BLIZZARD_CLIENT_ID / BLIZZARD_CLIENT_SECRET are not set; skipping the live smoke test."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.present == 'true'
+
+      - name: Install uv and Python
+        if: steps.creds.outputs.present == 'true'
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Install dependencies
+        if: steps.creds.outputs.present == 'true'
+        run: uv sync --locked --extra dev
+
+      # -rs lists every skipped check with its reason, such as "Blizzard
+      # answered 200 to a conditional request".
+      - name: Run live smoke tests
+        if: steps.creds.outputs.present == 'true'
+        run: uv run --no-sync pytest -m live -rs tests/live
