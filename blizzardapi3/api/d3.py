@@ -10,6 +10,7 @@ endpoint reachable without guessing which half it lives in.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from ..core.client import BaseClient
 from ..core.executor import RequestExecutor
@@ -46,11 +47,11 @@ class D3API:
 
     def get_account(self, *, region: Region | str, locale: Locale | str, battletag: str) -> ApiResponse:
         """Get a D3 account profile by BattleTag (``Name#1234``)."""
-        return self._get(region, locale, f"/d3/profile/{battletag}/")
+        return self._get(region, locale, f"/d3/profile/{_tag(battletag)}/")
 
     async def get_account_async(self, *, region: Region | str, locale: Locale | str, battletag: str) -> ApiResponse:
         """Get a D3 account profile by BattleTag (``Name#1234``)."""
-        return await self._get_async(region, locale, f"/d3/profile/{battletag}/")
+        return await self._get_async(region, locale, f"/d3/profile/{_tag(battletag)}/")
 
     def get_hero(
         self,
@@ -61,7 +62,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get a hero by BattleTag and hero ID."""
-        return self._get(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}")
+        return self._get(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}")
 
     async def get_hero_async(
         self,
@@ -72,7 +73,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get a hero by BattleTag and hero ID."""
-        return await self._get_async(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}")
+        return await self._get_async(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}")
 
     def get_hero_items(
         self,
@@ -83,7 +84,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get items for a hero."""
-        return self._get(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}/items")
+        return self._get(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}/items")
 
     async def get_hero_items_async(
         self,
@@ -94,7 +95,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get items for a hero."""
-        return await self._get_async(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}/items")
+        return await self._get_async(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}/items")
 
     def get_hero_follower_items(
         self,
@@ -105,7 +106,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get follower items for a hero."""
-        return self._get(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}/follower-items")
+        return self._get(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}/follower-items")
 
     async def get_hero_follower_items_async(
         self,
@@ -116,7 +117,7 @@ class D3API:
         hero_id: int,
     ) -> ApiResponse:
         """Get follower items for a hero."""
-        return await self._get_async(region, locale, f"/d3/profile/{battletag}/hero/{hero_id}/follower-items")
+        return await self._get_async(region, locale, f"/d3/profile/{_tag(battletag)}/hero/{hero_id}/follower-items")
 
     # ------------------------------------------------------------------
     # Act
@@ -327,3 +328,13 @@ class D3API:
     ) -> ApiResponse:
         """Get a D3 era leaderboard."""
         return await self._get_async(region, locale, f"/data/d3/era/{era_id}/leaderboard/{leaderboard}")
+
+
+def _tag(battletag: str) -> str:
+    """Make a BattleTag safe to place in a URL path.
+
+    ``Name#1234`` contains ``#``, which would otherwise start a URL fragment and
+    cut the request off at ``/d3/profile/Name``. Percent-encoding keeps the tag
+    intact (``Name%231234``).
+    """
+    return quote(battletag, safe="")

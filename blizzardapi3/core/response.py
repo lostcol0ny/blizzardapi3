@@ -15,7 +15,7 @@ shared left to corrupt.
 from __future__ import annotations
 
 import json
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 
 class ApiResponse(dict):
@@ -38,6 +38,27 @@ class ApiResponse(dict):
         return self._status_code
 
 
+class ApiListResponse(list):
+    """list with ``.headers`` and ``.status_code`` attached.
+
+    A few endpoints answer with a top-level JSON array rather than an object.
+    They get this type, the list-shaped twin of :class:`ApiResponse`.
+    """
+
+    def __init__(self, data: list[Any], headers: dict[str, str], status_code: int):
+        super().__init__(data)
+        self._headers = headers
+        self._status_code = status_code
+
+    @property
+    def headers(self) -> dict[str, str]:
+        return self._headers
+
+    @property
+    def status_code(self) -> int:
+        return self._status_code
+
+
 class RawResponse(NamedTuple):
     """A successful response before it is decoded, safe to share and store."""
 
@@ -47,4 +68,13 @@ class RawResponse(NamedTuple):
 
     def parse(self) -> ApiResponse:
         """Build a fresh :class:`ApiResponse` owned solely by the caller."""
-        return ApiResponse(json.loads(self.body), dict(self.headers), self.status_code)
+        data = json.loads(self.body)
+        if isinstance(data, list):
+            # Never feed a list to dict(): a list of two-key objects is a valid
+            # "sequence of pairs" and would silently become {first_key: second_key}.
+            # Endpoint methods are annotated ``-> ApiResponse`` across the board,
+            # so the cast keeps that signature; the runtime type is the honest one.
+            return cast(ApiResponse, ApiListResponse(data, dict(self.headers), self.status_code))
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected a JSON object or array, got {type(data).__name__}")
+        return ApiResponse(data, dict(self.headers), self.status_code)

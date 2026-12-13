@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -12,6 +15,7 @@ import httpx
 from ..exceptions import (
     BadRequestError,
     ForbiddenError,
+    NetworkError,
     NotFoundError,
     RateLimitError,
     RequestError,
@@ -22,10 +26,12 @@ from .cache import CacheKey, ResponseCache, _make_key
 from .response import ApiResponse, RawResponse
 
 BASE_URL = "https://{region}.api.blizzard.com"
+CN_BASE_URL = "https://gateway.battlenet.com.cn"  # China is served from its own gateway
 REQUEST_TIMEOUT = 30.0
 MAX_RETRIES = 2  # transient-failure retries (429/5xx), on top of the first attempt
 BACKOFF_BASE = 0.5  # seconds; exponential base for retries lacking a Retry-After
 BACKOFF_CAP = 8.0  # seconds; ceiling for computed (non-Retry-After) backoff
+RETRY_AFTER_CAP = 60.0  # seconds; a longer Retry-After is surfaced as an error, not slept through
 
 
 class _RequestPlan:
@@ -54,7 +60,7 @@ class _RequestPlan:
         self.region = region
         self.path = path
         self.params = params
-        self.url = f"{BASE_URL.format(region=region)}{path}"
+        self.url = f"{_base_url(region)}{path}"
         self.user_token = user_token
         # User-token requests bypass the cache entirely: their responses may be
         # caller-scoped, so they must never be stored under a shared key nor
@@ -78,7 +84,20 @@ class _RequestPlan:
         """Seconds to wait before retrying, or ``None`` to accept this response."""
         if attempt >= self.max_retries or not _is_retryable(response.status_code):
             return None
-        return _retry_delay(response, attempt)
+        delay = _retry_delay(response, attempt)
+        # The server may ask for a wait far longer than any caller expects a
+        # single call to block. Past the cap, hand the error (which carries
+        # retry_after) back and let the caller decide.
+        return delay if delay <= RETRY_AFTER_CAP else None
+
+    def transport_retry_delay(self, attempt: int) -> float | None:
+        """Backoff before retrying a request that never got a response, or ``None`` to give up."""
+        if attempt >= self.max_retries:
+            return None
+        return _backoff(attempt)
+
+    def network_error(self, exc: httpx.TransportError) -> NetworkError:
+        return NetworkError(f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__, request_url=self.url)
 
     def finish(self, response: httpx.Response) -> RawResponse:
         raw = _decode(response, self.url)
@@ -140,21 +159,31 @@ class RequestExecutor:
         return raw.parse()
 
     def _send(self, plan: _RequestPlan, client: httpx.Client) -> RawResponse:
-        token = plan.user_token or self._tokens.get_token(plan.region, client)
         attempt = 0
         while True:
-            response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
-
-            if plan.should_reauth(response):
-                self._tokens.invalidate(token)
-                token = self._tokens.get_token(plan.region, client)
-                response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
-
-            delay = plan.retry_delay(response, attempt)
-            if delay is None:
-                return plan.finish(response)
+            try:
+                response = self._attempt(plan, client)
+            except httpx.TransportError as exc:
+                # Timeouts, refused or dropped connections: no response at all.
+                delay = plan.transport_retry_delay(attempt)
+                if delay is None:
+                    raise plan.network_error(exc) from exc
+            else:
+                delay = plan.retry_delay(response, attempt)
+                if delay is None:
+                    return plan.finish(response)
             time.sleep(delay)
             attempt += 1
+
+    def _attempt(self, plan: _RequestPlan, client: httpx.Client) -> httpx.Response:
+        """One request, plus a single re-auth if our own token was rejected."""
+        token = plan.user_token or self._tokens.get_token(plan.region, client)
+        response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        if plan.should_reauth(response):
+            self._tokens.invalidate(token)
+            token = self._tokens.get_token(plan.region, client)
+            response = client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        return response
 
     async def _coalesced_async(self, plan: _RequestPlan, client: httpx.AsyncClient) -> RawResponse:
         if plan.cache is None:
@@ -174,21 +203,30 @@ class RequestExecutor:
         return await asyncio.shield(leader)
 
     async def _send_async(self, plan: _RequestPlan, client: httpx.AsyncClient) -> RawResponse:
-        token = plan.user_token or await self._tokens.get_token_async(plan.region, client)
         attempt = 0
         while True:
-            response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
-
-            if plan.should_reauth(response):
-                self._tokens.invalidate(token)
-                token = await self._tokens.get_token_async(plan.region, client)
-                response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
-
-            delay = plan.retry_delay(response, attempt)
-            if delay is None:
-                return plan.finish(response)
+            try:
+                response = await self._attempt_async(plan, client)
+            except httpx.TransportError as exc:
+                delay = plan.transport_retry_delay(attempt)
+                if delay is None:
+                    raise plan.network_error(exc) from exc
+            else:
+                delay = plan.retry_delay(response, attempt)
+                if delay is None:
+                    return plan.finish(response)
             await asyncio.sleep(delay)
             attempt += 1
+
+    async def _attempt_async(self, plan: _RequestPlan, client: httpx.AsyncClient) -> httpx.Response:
+        """One request, plus a single re-auth if our own token was rejected."""
+        token = plan.user_token or await self._tokens.get_token_async(plan.region, client)
+        response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        if plan.should_reauth(response):
+            self._tokens.invalidate(token)
+            token = await self._tokens.get_token_async(plan.region, client)
+            response = await client.get(plan.url, params=plan.params, headers=_auth(token), timeout=REQUEST_TIMEOUT)
+        return response
 
 
 def _auth(token: str) -> dict[str, str]:
@@ -209,13 +247,40 @@ def _retry_delay(response: httpx.Response, attempt: int) -> float:
     spreads a fleet of concurrent callers out instead of having them all retry
     on the same beat (the thundering-herd problem).
     """
-    retry_after = response.headers.get("retry-after")
+    retry_after = _parse_retry_after(response.headers.get("retry-after"))
     if retry_after is not None:
-        try:
-            return max(0.0, float(retry_after))
-        except ValueError:
-            pass
+        return retry_after
+    return _backoff(attempt)
+
+
+def _backoff(attempt: int) -> float:
     return random.uniform(0, min(BACKOFF_CAP, BACKOFF_BASE * 2**attempt))
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Seconds from a ``Retry-After`` header, or ``None`` if absent or unreadable.
+
+    The header is either a number of seconds or an HTTP-date (RFC 9110).
+    """
+    if value is None:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            when = parsedate_to_datetime(value)
+        except ValueError:
+            return None
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=UTC)
+        seconds = (when - datetime.now(UTC)).total_seconds()
+    if not math.isfinite(seconds):
+        return None
+    return max(0.0, seconds)
+
+
+def _base_url(region: str) -> str:
+    return CN_BASE_URL if region == "cn" else BASE_URL.format(region=region)
 
 
 def _decode(response: httpx.Response, url: str) -> RawResponse:
@@ -241,12 +306,12 @@ def _decode(response: httpx.Response, url: str) -> RawResponse:
         case 404:
             raise NotFoundError("Not found", status_code=404, request_url=url, response_data=body)
         case 429:
-            retry_after = response.headers.get("Retry-After")
+            retry_after = _parse_retry_after(response.headers.get("Retry-After"))
             raise RateLimitError(
                 "Rate limit exceeded",
                 status_code=429,
                 request_url=url,
-                retry_after=int(retry_after) if retry_after else None,
+                retry_after=math.ceil(retry_after) if retry_after is not None else None,
                 response_data=body,
             )
         case _ if 500 <= status < 600:

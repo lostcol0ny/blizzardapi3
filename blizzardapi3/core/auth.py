@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+import weakref
 from typing import Any
 
 import httpx
@@ -14,9 +15,19 @@ from ..exceptions import TokenError
 TOKEN_BUFFER_SECONDS = 300
 TOKEN_TIMEOUT = 10.0
 
+# Token realms. A token issued by the global OAuth service works in us/eu/kr/tw
+# alike, but China runs a separate Battle.net with its own OAuth host, and the
+# two do not accept each other's tokens — so each gets its own cached token.
+_GLOBAL = "global"
+_CN = "cn"
+
+
+def _realm(region: str) -> str:
+    return _CN if region == _CN else _GLOBAL
+
 
 class TokenManager:
-    """Caches an OAuth token and refreshes it when near expiry.
+    """Caches OAuth tokens and refreshes them when near expiry.
 
     A single TokenManager is shared across sync and async clients — the
     underlying token is the same regardless of transport.
@@ -28,22 +39,60 @@ class TokenManager:
 
     def __init__(self, client_id: str, client_secret: str):
         self._basic_auth = httpx.BasicAuth(client_id, client_secret)
-        self._token: str | None = None
-        self._expires_at: float | None = None
+        # realm -> (token, expires_at)
+        self._tokens: dict[str, tuple[str, float]] = {}
         # Separate locks because a threading.Lock cannot be held across an
         # await. Sync and async callers therefore only coalesce among
         # themselves; the worst case for a program using both is one redundant
         # token fetch, never a corrupt token.
         self._sync_lock = threading.Lock()
-        self._async_lock = asyncio.Lock()
+        # An asyncio.Lock binds to the first event loop that contends on it, so
+        # one lock stored on the instance breaks a client reused across two
+        # asyncio.run() calls. Keep one per loop instead; the weak keys let a
+        # finished loop's lock go with it.
+        self._async_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            weakref.WeakKeyDictionary()
+        )
 
-    def is_valid(self) -> bool:
-        if self._token is None or self._expires_at is None:
-            return False
-        return time.time() < (self._expires_at - TOKEN_BUFFER_SECONDS)
+    # ``_token`` / ``_expires_at`` are the global-realm token, kept as plain
+    # attributes for anything that primes or inspects the manager directly.
+
+    @property
+    def _token(self) -> str | None:
+        entry = self._tokens.get(_GLOBAL)
+        return entry[0] if entry else None
+
+    @_token.setter
+    def _token(self, value: str | None) -> None:
+        if value is None:
+            self._tokens.pop(_GLOBAL, None)
+        else:
+            self._tokens[_GLOBAL] = (value, self._tokens.get(_GLOBAL, ("", 0.0))[1])
+
+    @property
+    def _expires_at(self) -> float | None:
+        entry = self._tokens.get(_GLOBAL)
+        return entry[1] if entry else None
+
+    @_expires_at.setter
+    def _expires_at(self, value: float | None) -> None:
+        entry = self._tokens.get(_GLOBAL)
+        if entry is not None:
+            self._tokens[_GLOBAL] = (entry[0], value or 0.0)
+
+    def _current(self, region: str) -> str | None:
+        """The cached token for ``region``'s realm, or ``None`` if absent or near expiry."""
+        entry = self._tokens.get(_realm(region))
+        if entry is None:
+            return None
+        token, expires_at = entry
+        return token if time.time() < (expires_at - TOKEN_BUFFER_SECONDS) else None
+
+    def is_valid(self, region: str = "us") -> bool:
+        return self._current(region) is not None
 
     def invalidate(self, stale: str | None = None) -> None:
-        """Discard the cached token.
+        """Discard cached tokens.
 
         Pass the token that just failed. 401s from a burst of in-flight
         requests arrive staggered, so a caller holding an old token can return
@@ -51,17 +100,21 @@ class TokenManager:
         away that fresh token and restart the stampede. Naming the stale token
         makes the clear a no-op once it is no longer current.
         """
-        if stale is not None and self._token != stale:
+        if stale is None:
+            self._tokens.clear()
             return
-        self._token = None
-        self._expires_at = None
+        for realm, (token, _) in list(self._tokens.items()):
+            if token == stale:
+                self._tokens.pop(realm, None)
 
     def get_token(self, region: str, client: httpx.Client) -> str:
-        if self.is_valid():
-            return self._token  # type: ignore[return-value]
+        token = self._current(region)
+        if token is not None:
+            return token
         with self._sync_lock:
-            if self.is_valid():
-                return self._token  # type: ignore[return-value]
+            token = self._current(region)
+            if token is not None:
+                return token
             url = _oauth_url(region)
             response = client.post(
                 url,
@@ -69,14 +122,16 @@ class TokenManager:
                 data={"grant_type": "client_credentials"},
                 timeout=TOKEN_TIMEOUT,
             )
-            return self._store(response, url)
+            return self._store(region, response, url)
 
     async def get_token_async(self, region: str, client: httpx.AsyncClient) -> str:
-        if self.is_valid():
-            return self._token  # type: ignore[return-value]
-        async with self._async_lock:
-            if self.is_valid():
-                return self._token  # type: ignore[return-value]
+        token = self._current(region)
+        if token is not None:
+            return token
+        async with self._async_lock():
+            token = self._current(region)
+            if token is not None:
+                return token
             url = _oauth_url(region)
             response = await client.post(
                 url,
@@ -84,9 +139,16 @@ class TokenManager:
                 data={"grant_type": "client_credentials"},
                 timeout=TOKEN_TIMEOUT,
             )
-            return self._store(response, url)
+            return self._store(region, response, url)
 
-    def _store(self, response: httpx.Response, url: str) -> str:
+    def _async_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._async_locks.get(loop)
+        if lock is None:
+            lock = self._async_locks[loop] = asyncio.Lock()
+        return lock
+
+    def _store(self, region: str, response: httpx.Response, url: str) -> str:
         if response.status_code != 200:
             raise TokenError(
                 f"Failed to obtain token: {response.status_code}",
@@ -96,13 +158,12 @@ class TokenManager:
             )
         data = response.json()
         token: str = data["access_token"]
-        self._token = token
-        self._expires_at = time.time() + data["expires_in"]
+        self._tokens[_realm(region)] = (token, time.time() + data["expires_in"])
         return token
 
 
 def _oauth_url(region: str) -> str:
-    if region == "cn":
+    if region == _CN:
         return "https://oauth.battlenet.com.cn/token"
     return f"https://{region}.battle.net/oauth/token"
 
