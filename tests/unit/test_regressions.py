@@ -307,3 +307,18 @@ def test_client_survives_reuse_across_event_loops():
 
     assert len(asyncio.run(burst(100))) == 5
     assert len(asyncio.run(burst(200))) == 5
+
+
+def test_array_endpoints_are_annotated_as_lists():
+    import inspect
+
+    from blizzardapi3.api.hearthstone import HearthstoneAPI
+    from blizzardapi3.api.sc2 import SC2API
+
+    for method in (
+        SC2API.get_player,
+        SC2API.get_player_async,
+        HearthstoneAPI.get_metadata_type,
+        HearthstoneAPI.get_metadata_type_async,
+    ):
+        assert inspect.signature(method).return_annotation == "ApiListResponse", method.__qualname__

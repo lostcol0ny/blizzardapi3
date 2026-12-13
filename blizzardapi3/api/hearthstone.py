@@ -8,11 +8,11 @@ etc.) which are forwarded as query-string params.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from ..core.client import BaseClient
 from ..core.executor import RequestExecutor
-from ..core.response import ApiResponse
+from ..core.response import ApiListResponse, ApiResponse
 from ..types import Locale, Region
 from ._base import EndpointGroup
 
@@ -202,10 +202,10 @@ class HearthstoneAPI(EndpointGroup):
         region: Region | str | None = None,
         locale: Locale | str | None = None,
         metadata_type: str,
-    ) -> ApiResponse:
+    ) -> ApiListResponse:
         """Get Hearthstone metadata by type (``sets``, ``setGroups``,
-        ``types``, ``rarities``, ``classes``, etc.)."""
-        return self._get(region, locale, f"/hearthstone/metadata/{metadata_type}")
+        ``types``, ``rarities``, ``classes``, etc.), as a list of entries."""
+        return cast(ApiListResponse, self._get(region, locale, f"/hearthstone/metadata/{metadata_type}"))
 
     async def get_metadata_type_async(
         self,
@@ -213,6 +213,7 @@ class HearthstoneAPI(EndpointGroup):
         region: Region | str | None = None,
         locale: Locale | str | None = None,
         metadata_type: str,
-    ) -> ApiResponse:
-        """Get Hearthstone metadata by type."""
-        return await self._get_async(region, locale, f"/hearthstone/metadata/{metadata_type}")
+    ) -> ApiListResponse:
+        """Get Hearthstone metadata by type (``sets``, ``setGroups``,
+        ``types``, ``rarities``, ``classes``, etc.), as a list of entries."""
+        return cast(ApiListResponse, await self._get_async(region, locale, f"/hearthstone/metadata/{metadata_type}"))

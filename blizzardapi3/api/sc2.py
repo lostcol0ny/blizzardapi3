@@ -8,11 +8,11 @@ overhead — everything lives in one ``SC2API`` class.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from ..core.client import BaseClient
 from ..core.executor import RequestExecutor
-from ..core.response import ApiResponse
+from ..core.response import ApiListResponse, ApiResponse
 from ..types import Locale, Region
 from ._base import EndpointGroup
 
@@ -208,15 +208,15 @@ class SC2API(EndpointGroup):
 
     def get_player(
         self, *, region: Region | str | None = None, locale: Locale | str | None = None, account_id: int
-    ) -> ApiResponse:
-        """Get a StarCraft 2 player by account ID."""
-        return self._get(region, locale, f"/sc2/player/{account_id}")
+    ) -> ApiListResponse:
+        """Get the StarCraft 2 profiles of an account, as a list (one entry per profile)."""
+        return cast(ApiListResponse, self._get(region, locale, f"/sc2/player/{account_id}"))
 
     async def get_player_async(
         self, *, region: Region | str | None = None, locale: Locale | str | None = None, account_id: int
-    ) -> ApiResponse:
-        """Get a StarCraft 2 player by account ID."""
-        return await self._get_async(region, locale, f"/sc2/player/{account_id}")
+    ) -> ApiListResponse:
+        """Get the StarCraft 2 profiles of an account, as a list (one entry per profile)."""
+        return cast(ApiListResponse, await self._get_async(region, locale, f"/sc2/player/{account_id}"))
 
     # ------------------------------------------------------------------
     # Legacy API

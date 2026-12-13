@@ -72,8 +72,9 @@ class RawResponse(NamedTuple):
         if isinstance(data, list):
             # Never feed a list to dict(): a list of two-key objects is a valid
             # "sequence of pairs" and would silently become {first_key: second_key}.
-            # Endpoint methods are annotated ``-> ApiResponse`` across the board,
-            # so the cast keeps that signature; the runtime type is the honest one.
+            # The shared request helpers are annotated ``-> ApiResponse``; the
+            # endpoints known to answer with an array re-cast to ApiListResponse
+            # in their own signatures. The runtime type is always the honest one.
             return cast(ApiResponse, ApiListResponse(data, dict(self.headers), self.status_code))
         if not isinstance(data, dict):
             raise ValueError(f"Expected a JSON object or array, got {type(data).__name__}")
